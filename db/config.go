@@ -13,18 +13,21 @@ import (
 // ---------- LLM profiles ----------
 
 type LLMProfile struct {
-	ID                 int64   `json:"id"`
-	Name               string  `json:"name"`
-	Format             string  `json:"format"`
-	BaseURL            string  `json:"base_url,omitempty"`
-	Proxy              string  `json:"proxy,omitempty"` // LLM outbound proxy (http/https/socks5); empty = use environment variables
-	Model              string  `json:"model"`
-	APIKey             string  `json:"-"` // never serialized to UI
-	CustomHeaders      string  `json:"-"` // encrypted at rest; never serialized to UI
-	ClearCustomHeaders bool    `json:"-"`
-	APIKeyHint         string  `json:"api_key_hint,omitempty"`
-	RatePerSecond      float64 `json:"rate_per_second"`
-	RatePerMinute      float64 `json:"rate_per_minute"`
+	ID                 int64     `json:"id"`
+	Name               string    `json:"name"`
+	Format             string    `json:"format"`
+	BaseURL            string    `json:"base_url,omitempty"`
+	Proxy              string    `json:"proxy,omitempty"` // LLM outbound proxy (http/https/socks5); empty = use environment variables
+	Model              string    `json:"model"`
+	APIKey             string    `json:"-"` // never serialized to UI
+	OAuthRefreshToken  string    `json:"-"`
+	OAuthExpiresAt     time.Time `json:"-"`
+	OAuthConnected     bool      `json:"oauth_connected"`
+	CustomHeaders      string    `json:"-"` // encrypted at rest; never serialized to UI
+	ClearCustomHeaders bool      `json:"-"`
+	APIKeyHint         string    `json:"api_key_hint,omitempty"`
+	RatePerSecond      float64   `json:"rate_per_second"`
+	RatePerMinute      float64   `json:"rate_per_minute"`
 	// ContextWindowK is the model's context window in K tokens, used to size
 	// compaction thresholds. 0 = use a 200K default; capped at 1000 (1M).
 	ContextWindowK int `json:"context_window_k"`
@@ -95,8 +98,8 @@ type RetryOverride struct {
 // profileCols is the read column list (hint variant, no api key) shared by the
 // list query; profileColsKey is the same with api_key for the single-row loads.
 const profileRetryCols = `COALESCE(retry_connect_attempts,0),COALESCE(retry_connect_interval_ms,0),COALESCE(retry_empty_attempts,0),COALESCE(retry_empty_interval_ms,0),COALESCE(retry_stream_attempts,0),COALESCE(retry_stream_interval_ms,0)`
-const profileCols = `id,name,format,COALESCE(base_url,''),COALESCE(proxy,''),model,COALESCE(api_key_hint,''),rate_per_second,rate_per_minute,context_window_k,COALESCE(reasoning_effort,''),is_default,priority,pool_exclude,COALESCE(thinking_type,''),COALESCE(streaming,true),COALESCE(max_tokens,0),COALESCE(max_tokens_field,''),COALESCE(session_header_key,''),` + profileRetryCols + `,COALESCE(price_input_per_m,0),COALESCE(price_output_per_m,0),COALESCE(price_cache_read_per_m,0),COALESCE(price_cache_write_per_m,0),COALESCE(user_agent,''),COALESCE(custom_headers,'')`
-const profileColsKey = `id,name,format,COALESCE(base_url,''),COALESCE(proxy,''),model,COALESCE(api_key,''),rate_per_second,rate_per_minute,context_window_k,COALESCE(reasoning_effort,''),is_default,priority,pool_exclude,COALESCE(thinking_type,''),COALESCE(streaming,true),COALESCE(max_tokens,0),COALESCE(max_tokens_field,''),COALESCE(session_header_key,''),` + profileRetryCols + `,COALESCE(price_input_per_m,0),COALESCE(price_output_per_m,0),COALESCE(price_cache_read_per_m,0),COALESCE(price_cache_write_per_m,0),COALESCE(user_agent,''),COALESCE(custom_headers,'')`
+const profileCols = `id,name,format,COALESCE(base_url,''),COALESCE(proxy,''),model,COALESCE(api_key_hint,''),rate_per_second,rate_per_minute,context_window_k,COALESCE(reasoning_effort,''),is_default,priority,pool_exclude,COALESCE(thinking_type,''),COALESCE(streaming,true),COALESCE(max_tokens,0),COALESCE(max_tokens_field,''),COALESCE(session_header_key,''),` + profileRetryCols + `,COALESCE(price_input_per_m,0),COALESCE(price_output_per_m,0),COALESCE(price_cache_read_per_m,0),COALESCE(price_cache_write_per_m,0),COALESCE(user_agent,''),COALESCE(custom_headers,''),COALESCE(oauth_refresh_token,''),COALESCE(oauth_expires_at,'epoch'::timestamptz)`
+const profileColsKey = `id,name,format,COALESCE(base_url,''),COALESCE(proxy,''),model,COALESCE(api_key,''),rate_per_second,rate_per_minute,context_window_k,COALESCE(reasoning_effort,''),is_default,priority,pool_exclude,COALESCE(thinking_type,''),COALESCE(streaming,true),COALESCE(max_tokens,0),COALESCE(max_tokens_field,''),COALESCE(session_header_key,''),` + profileRetryCols + `,COALESCE(price_input_per_m,0),COALESCE(price_output_per_m,0),COALESCE(price_cache_read_per_m,0),COALESCE(price_cache_write_per_m,0),COALESCE(user_agent,''),COALESCE(custom_headers,''),COALESCE(oauth_refresh_token,''),COALESCE(oauth_expires_at,'epoch'::timestamptz)`
 
 // scanProfile reads one row in the profileCols / profileColsKey column order. The
 // 7th column lands in APIKeyHint or APIKey depending on which list the caller used.
@@ -108,7 +111,7 @@ func scanProfile(sc interface{ Scan(...any) error }, into *string, p *LLMProfile
 		&p.Retry.Empty.Attempts, &p.Retry.Empty.IntervalMS,
 		&p.Retry.Stream.Attempts, &p.Retry.Stream.IntervalMS,
 		&p.PriceInputPerM, &p.PriceOutputPerM, &p.PriceCacheReadPerM, &p.PriceCacheWritePerM,
-		&p.UserAgent, &p.CustomHeaders)
+		&p.UserAgent, &p.CustomHeaders, &p.OAuthRefreshToken, &p.OAuthExpiresAt)
 	if err != nil {
 		return err
 	}
@@ -118,6 +121,10 @@ func scanProfile(sc interface{ Scan(...any) error }, into *string, p *LLMProfile
 	if p.CustomHeaders, err = openSecret(colLLMHeaders, p.CustomHeaders); err != nil {
 		return err
 	}
+	if p.OAuthRefreshToken, err = openSecret(colLLMOAuthRefresh, p.OAuthRefreshToken); err != nil {
+		return err
+	}
+	p.OAuthConnected = p.OAuthRefreshToken != ""
 	p.APIKey, err = openSecret(colLLMKey, p.APIKey)
 	return err
 }
@@ -217,20 +224,24 @@ func (d *DB) SaveProfile(p *LLMProfile) (int64, error) {
 			return 0, err
 		}
 	}
+	oauthRefresh, err := sealSecret(colLLMOAuthRefresh, p.OAuthRefreshToken)
+	if err != nil {
+		return 0, err
+	}
 	r := p.Retry.Clamped()
 	if p.ID == 0 {
 		var id int64
-		err := d.QueryRow(`INSERT INTO llm_profiles(name,format,base_url,proxy,model,api_key,api_key_hint,rate_per_second,rate_per_minute,context_window_k,reasoning_effort,priority,pool_exclude,thinking_type,streaming,max_tokens,max_tokens_field,session_header_key,retry_connect_attempts,retry_connect_interval_ms,retry_empty_attempts,retry_empty_interval_ms,retry_stream_attempts,retry_stream_interval_ms,user_agent,custom_headers)
-VALUES ($1,$2,NULLIF($3,''),NULLIF($4,''),$5,NULLIF($6,''),NULLIF($7,''),$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26) RETURNING id`,
+		err := d.QueryRow(`INSERT INTO llm_profiles(name,format,base_url,proxy,model,api_key,api_key_hint,rate_per_second,rate_per_minute,context_window_k,reasoning_effort,priority,pool_exclude,thinking_type,streaming,max_tokens,max_tokens_field,session_header_key,retry_connect_attempts,retry_connect_interval_ms,retry_empty_attempts,retry_empty_interval_ms,retry_stream_attempts,retry_stream_interval_ms,user_agent,custom_headers,oauth_refresh_token,oauth_expires_at)
+VALUES ($1,$2,NULLIF($3,''),NULLIF($4,''),$5,NULLIF($6,''),NULLIF($7,''),$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28) RETURNING id`,
 			p.Name, p.Format, p.BaseURL, proxy, p.Model, key, hint, p.RatePerSecond, p.RatePerMinute, p.ContextWindowK, p.ReasoningEffort, p.Priority, p.PoolExclude, p.ThinkingType, p.Streaming, p.MaxTokens, p.MaxTokensField, p.SessionHeaderKey,
-			r.Connect.Attempts, r.Connect.IntervalMS, r.Empty.Attempts, r.Empty.IntervalMS, r.Stream.Attempts, r.Stream.IntervalMS, p.UserAgent, headerValue).Scan(&id)
+			r.Connect.Attempts, r.Connect.IntervalMS, r.Empty.Attempts, r.Empty.IntervalMS, r.Stream.Attempts, r.Stream.IntervalMS, p.UserAgent, headerValue, oauthRefresh, nullTime(p.OAuthExpiresAt)).Scan(&id)
 		if err == nil {
 			_, err = d.saveProfilePrices(id, p)
 		}
 		return id, err
 	}
 	if p.APIKey == "" {
-		_, err := d.Exec(`UPDATE llm_profiles SET name=$1,format=$2,base_url=NULLIF($3,''),proxy=NULLIF($4,''),model=$5,api_key=CASE WHEN $2='bedrock-gateway' AND (format <> $2 OR COALESCE(base_url,'') <> $3) THEN '' ELSE api_key END,api_key_hint=CASE WHEN $2='bedrock-gateway' AND (format <> $2 OR COALESCE(base_url,'') <> $3) THEN '' ELSE api_key_hint END,rate_per_second=$6,rate_per_minute=$7,context_window_k=$8,reasoning_effort=$9,priority=$10,pool_exclude=$11,thinking_type=$12,streaming=$13,max_tokens=$14,max_tokens_field=$15,session_header_key=$16,retry_connect_attempts=$17,retry_connect_interval_ms=$18,retry_empty_attempts=$19,retry_empty_interval_ms=$20,retry_stream_attempts=$21,retry_stream_interval_ms=$22,user_agent=$23,custom_headers=CASE WHEN $25 THEN $26 WHEN format <> $2 OR COALESCE(base_url,'') <> $3 THEN '' ELSE custom_headers END WHERE id=$24`,
+		_, err := d.Exec(`UPDATE llm_profiles SET name=$1,format=$2,base_url=NULLIF($3,''),proxy=NULLIF($4,''),model=$5,api_key=CASE WHEN $2='bedrock-gateway' AND (format <> $2 OR COALESCE(base_url,'') <> $3) THEN '' WHEN oauth_refresh_token <> '' AND (format <> $2 OR COALESCE(base_url,'') <> $3) THEN '' ELSE api_key END,api_key_hint=CASE WHEN $2='bedrock-gateway' AND (format <> $2 OR COALESCE(base_url,'') <> $3) THEN '' WHEN oauth_refresh_token <> '' AND (format <> $2 OR COALESCE(base_url,'') <> $3) THEN '' ELSE api_key_hint END,oauth_refresh_token=CASE WHEN format <> $2 OR COALESCE(base_url,'') <> $3 THEN '' ELSE oauth_refresh_token END,oauth_expires_at=CASE WHEN format <> $2 OR COALESCE(base_url,'') <> $3 THEN NULL ELSE oauth_expires_at END,rate_per_second=$6,rate_per_minute=$7,context_window_k=$8,reasoning_effort=$9,priority=$10,pool_exclude=$11,thinking_type=$12,streaming=CASE WHEN oauth_refresh_token <> '' THEN TRUE ELSE $13 END,max_tokens=$14,max_tokens_field=$15,session_header_key=$16,retry_connect_attempts=$17,retry_connect_interval_ms=$18,retry_empty_attempts=$19,retry_empty_interval_ms=$20,retry_stream_attempts=$21,retry_stream_interval_ms=$22,user_agent=$23,custom_headers=CASE WHEN $25 THEN $26 WHEN format <> $2 OR COALESCE(base_url,'') <> $3 THEN '' ELSE custom_headers END WHERE id=$24`,
 			p.Name, p.Format, p.BaseURL, proxy, p.Model, p.RatePerSecond, p.RatePerMinute, p.ContextWindowK, p.ReasoningEffort, p.Priority, p.PoolExclude, p.ThinkingType, p.Streaming, p.MaxTokens, p.MaxTokensField, p.SessionHeaderKey,
 			r.Connect.Attempts, r.Connect.IntervalMS, r.Empty.Attempts, r.Empty.IntervalMS, r.Stream.Attempts, r.Stream.IntervalMS, p.UserAgent, p.ID, replaceHeaders, headerValue)
 		if err == nil {
@@ -238,13 +249,70 @@ VALUES ($1,$2,NULLIF($3,''),NULLIF($4,''),$5,NULLIF($6,''),NULLIF($7,''),$8,$9,$
 		}
 		return p.ID, err
 	}
-	_, err = d.Exec(`UPDATE llm_profiles SET name=$1,format=$2,base_url=NULLIF($3,''),proxy=NULLIF($4,''),model=$5,api_key=$6,api_key_hint=$7,rate_per_second=$8,rate_per_minute=$9,context_window_k=$10,reasoning_effort=$11,priority=$12,pool_exclude=$13,thinking_type=$14,streaming=$15,max_tokens=$16,max_tokens_field=$17,session_header_key=$18,retry_connect_attempts=$19,retry_connect_interval_ms=$20,retry_empty_attempts=$21,retry_empty_interval_ms=$22,retry_stream_attempts=$23,retry_stream_interval_ms=$24,user_agent=$25,custom_headers=CASE WHEN $27 THEN $28 WHEN format <> $2 OR COALESCE(base_url,'') <> $3 THEN '' ELSE custom_headers END WHERE id=$26`,
+	_, err = d.Exec(`UPDATE llm_profiles SET name=$1,format=$2,base_url=NULLIF($3,''),proxy=NULLIF($4,''),model=$5,api_key=$6,api_key_hint=$7,oauth_refresh_token=CASE WHEN $6 <> '' OR format <> $2 OR COALESCE(base_url,'') <> $3 THEN '' ELSE oauth_refresh_token END,oauth_expires_at=CASE WHEN $6 <> '' OR format <> $2 OR COALESCE(base_url,'') <> $3 THEN NULL ELSE oauth_expires_at END,rate_per_second=$8,rate_per_minute=$9,context_window_k=$10,reasoning_effort=$11,priority=$12,pool_exclude=$13,thinking_type=$14,streaming=$15,max_tokens=$16,max_tokens_field=$17,session_header_key=$18,retry_connect_attempts=$19,retry_connect_interval_ms=$20,retry_empty_attempts=$21,retry_empty_interval_ms=$22,retry_stream_attempts=$23,retry_stream_interval_ms=$24,user_agent=$25,custom_headers=CASE WHEN $27 THEN $28 WHEN format <> $2 OR COALESCE(base_url,'') <> $3 THEN '' ELSE custom_headers END WHERE id=$26`,
 		p.Name, p.Format, p.BaseURL, proxy, p.Model, key, hint, p.RatePerSecond, p.RatePerMinute, p.ContextWindowK, p.ReasoningEffort, p.Priority, p.PoolExclude, p.ThinkingType, p.Streaming, p.MaxTokens, p.MaxTokensField, p.SessionHeaderKey,
 		r.Connect.Attempts, r.Connect.IntervalMS, r.Empty.Attempts, r.Empty.IntervalMS, r.Stream.Attempts, r.Stream.IntervalMS, p.UserAgent, p.ID, replaceHeaders, headerValue)
 	if err == nil {
 		_, err = d.saveProfilePrices(p.ID, p)
 	}
 	return p.ID, err
+}
+
+func nullTime(t time.Time) any {
+	if t.IsZero() {
+		return nil
+	}
+	return t
+}
+
+// SaveOpenAIOAuthTokens stores OAuth bearer and refresh credentials encrypted at rest.
+func (d *DB) SaveOpenAIOAuthTokens(id int64, accessToken, refreshToken string, expiresAt time.Time) error {
+	if strings.TrimSpace(accessToken) == "" || strings.TrimSpace(refreshToken) == "" || !expiresAt.After(time.Now()) {
+		return errors.New("invalid ChatGPT OAuth credentials")
+	}
+	access, err := sealSecret(colLLMKey, strings.TrimSpace(accessToken))
+	if err != nil {
+		return err
+	}
+	refresh, err := sealSecret(colLLMOAuthRefresh, strings.TrimSpace(refreshToken))
+	if err != nil {
+		return err
+	}
+	res, err := d.Exec(`UPDATE llm_profiles
+	SET api_key=$1, api_key_hint='ChatGPT account connected',
+	    oauth_refresh_token=$2, oauth_expires_at=$3, streaming=true
+	WHERE id=$4 AND format='openai-responses'
+	  AND COALESCE(base_url,'') IN ('','https://api.openai.com/v1')`,
+		access, refresh, expiresAt, id)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return ErrLLMProfileNotFound
+	}
+	return nil
+}
+
+// DisconnectOpenAIOAuth removes the OAuth credentials without affecting API-key profiles.
+func (d *DB) DisconnectOpenAIOAuth(id int64) error {
+	res, err := d.Exec(`UPDATE llm_profiles
+	SET api_key='', api_key_hint='', oauth_refresh_token='', oauth_expires_at=NULL
+	WHERE id=$1 AND format='openai-responses' AND oauth_refresh_token <> ''`, id)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return ErrLLMProfileNotFound
+	}
+	return nil
 }
 
 // saveProfilePrices writes the cost-ledger columns (kept out of the three main

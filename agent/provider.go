@@ -12,6 +12,7 @@ package agent
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -22,6 +23,7 @@ import (
 	"os"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Autumn-27/artex/llmrec"
@@ -38,6 +40,7 @@ type Config struct {
 	Format  llm.Format
 	BaseURL string
 	APIKey  string
+	OAuth   *OAuthTokenSource
 	Model   string
 	// Proxy routes all LLM requests through the given proxy URL (http/https/socks5,
 	// optionally with user:pass@ credentials). Empty means direct — it does NOT
@@ -100,6 +103,39 @@ type Config struct {
 	// global policy → built-in default, resolved server-side). See RetryConfig for
 	// the per-layer semantics; zero values = fully inherit the built-in defaults.
 	Retry RetryConfig
+}
+
+// OAuthTokenSource supplies a bearer token and refreshes it before expiry.
+// Refresh errors are returned to the provider request rather than hidden.
+type OAuthTokenSource struct {
+	mu        sync.Mutex
+	access    string
+	expiresAt time.Time
+	refresh   func(context.Context) (string, time.Time, error)
+}
+
+func NewOAuthTokenSource(access string, expiresAt time.Time, refresh func(context.Context) (string, time.Time, error)) *OAuthTokenSource {
+	return &OAuthTokenSource{access: access, expiresAt: expiresAt, refresh: refresh}
+}
+
+func (s *OAuthTokenSource) Token(ctx context.Context) (string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.access != "" && (s.expiresAt.IsZero() || time.Now().Add(time.Minute).Before(s.expiresAt)) {
+		return s.access, nil
+	}
+	if s.refresh == nil {
+		return "", errors.New("OAuth credentials expired and cannot be refreshed")
+	}
+	access, expiry, err := s.refresh(ctx)
+	if err != nil {
+		return "", err
+	}
+	if strings.TrimSpace(access) == "" || !expiry.After(time.Now()) {
+		return "", errors.New("OAuth refresh returned an invalid token or expiration")
+	}
+	s.access, s.expiresAt = access, expiry
+	return access, nil
 }
 
 // RetryConfig holds the retry parameters that travel with one LLM config. The
@@ -388,6 +424,10 @@ func (c Config) NewProvider() (llm.Provider, error) {
 	wireFormat := c.Format
 	baseURL := c.BaseURL
 	apiKey := c.APIKey
+	if c.OAuth != nil && strings.TrimSpace(apiKey) == "" {
+		// The OAuth transport replaces this placeholder before sending the request.
+		apiKey = "oauth"
+	}
 	// Ollama speaks OpenAI's Chat Completions on the wire. Bundle the keyless
 	// defaults here so an Ollama config can never leak toward the SDK's env-
 	// driven fallbacks: BaseURL to OpenAI's public endpoint, APIKey to
@@ -412,6 +452,11 @@ func (c Config) NewProvider() (llm.Provider, error) {
 		qt.base = &bedrockGatewayTransport{base: qt.base, baseURL: baseURL, token: apiKey, model: c.Model, headers: headers}
 		client.Transport = qt
 		client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	}
+	if c.OAuth != nil {
+		qt := client.Transport.(quotaAwareTransport)
+		qt.oauth = c.OAuth
+		client.Transport = qt
 	}
 	lc := llm.Config{
 		Format:     wireFormat,
@@ -486,7 +531,8 @@ func IsQuotaExhaustedMessage(message string) bool {
 // 402 lets a task router fail over immediately while retaining the original
 // response body for provider-specific classification and audit logs.
 type quotaAwareTransport struct {
-	base http.RoundTripper
+	base  http.RoundTripper
+	oauth *OAuthTokenSource
 	// sessionHeaderKey, when non-empty, is the HTTP header name each request
 	// carries; its value is the session id read from the request context. Empty
 	// disables it. See Config.SessionHeaderKey.
@@ -497,6 +543,23 @@ type quotaAwareTransport struct {
 }
 
 func (t quotaAwareTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if t.oauth != nil {
+		if !isOpenAIOAuthEndpoint(req) {
+			return nil, errors.New("ChatGPT OAuth is restricted to OpenAI's public Responses and models endpoints")
+		}
+		token, err := t.oauth.Token(req.Context())
+		if err != nil {
+			return nil, fmt.Errorf("refresh OAuth credentials: %w", err)
+		}
+		req = req.Clone(req.Context())
+		req.Header = req.Header.Clone()
+		req.Header.Set("Authorization", "Bearer "+token)
+		if req.Method == http.MethodPost && req.URL.Path == "/v1/responses" {
+			if err := prepareOpenAIOAuthResponseRequest(req); err != nil {
+				return nil, err
+			}
+		}
+	}
 	// Custom session-id header: name is user-configured, value is THIS run's
 	// session id (norma stashes it on the context via transcript.WithSessionID).
 	// Stable across a session's turns and distinct across sessions — exactly what
@@ -542,6 +605,50 @@ func (t quotaAwareTransport) RoundTrip(req *http.Request) (*http.Response, error
 		resp.Status = "402 Payment Required"
 	}
 	return resp, nil
+}
+
+func isOpenAIOAuthEndpoint(req *http.Request) bool {
+	if req == nil || req.URL == nil || !strings.EqualFold(req.URL.Scheme, "https") ||
+		!strings.EqualFold(req.URL.Host, "api.openai.com") || req.URL.User != nil ||
+		req.URL.RawQuery != "" || req.URL.Fragment != "" {
+		return false
+	}
+	return (req.Method == http.MethodPost && req.URL.Path == "/v1/responses") ||
+		(req.Method == http.MethodGet && req.URL.Path == "/v1/models")
+}
+
+func prepareOpenAIOAuthResponseRequest(req *http.Request) error {
+	if req.Body == nil {
+		return errors.New("ChatGPT OAuth Responses requests require a JSON body")
+	}
+	const maxRequestBody = 32 << 20
+	raw, err := io.ReadAll(io.LimitReader(req.Body, maxRequestBody+1))
+	if err != nil {
+		return fmt.Errorf("read OAuth Responses request: %w", err)
+	}
+	if err := req.Body.Close(); err != nil {
+		return fmt.Errorf("close OAuth Responses request body: %w", err)
+	}
+	if len(raw) > maxRequestBody {
+		return errors.New("ChatGPT OAuth Responses request body exceeds 32 MiB")
+	}
+	var body map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &body); err != nil || body == nil {
+		return errors.New("ChatGPT OAuth Responses request must be a JSON object")
+	}
+	body["store"] = json.RawMessage("false")
+	body["stream"] = json.RawMessage("true")
+	raw, err = json.Marshal(body)
+	if err != nil {
+		return fmt.Errorf("encode OAuth Responses request: %w", err)
+	}
+	req.Body = io.NopCloser(bytes.NewReader(raw))
+	req.GetBody = func() (io.ReadCloser, error) {
+		return io.NopCloser(bytes.NewReader(raw)), nil
+	}
+	req.ContentLength = int64(len(raw))
+	req.Header.Set("Content-Type", "application/json")
+	return nil
 }
 
 // requestBodySnapshot copies an outgoing request body without consuming it.

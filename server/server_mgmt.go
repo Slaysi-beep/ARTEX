@@ -2710,18 +2710,27 @@ func (s *Server) pgListModels(w http.ResponseWriter, r *http.Request) {
 			req.Proxy = storedProfile.Proxy
 		}
 	}
+	provider := strings.TrimSpace(req.Provider)
 	// Resolve API key: form input > profile stored key. The stored key is only
 	// sent over the exact endpoint and proxy route it was saved for.
 	apiKey := strings.TrimSpace(req.APIKey)
 	withheld := false
 	if apiKey == "" && storedProfile != nil {
 		if sameLLMRoute(req.Provider, req.BaseURL, req.Proxy, storedProfile.Format, storedProfile.BaseURL, storedProfile.Proxy) {
-			apiKey = storedProfile.APIKey
+			if storedProfile.OAuthConnected && provider == "openai-responses" {
+				var err error
+				apiKey, _, err = s.refreshOpenAIToken(r.Context(), storedProfile.ID)
+				if err != nil {
+					writeJSON(w, 200, map[string]any{"ok": false, "error": "could not refresh ChatGPT credentials; reconnect the account"})
+					return
+				}
+			} else {
+				apiKey = storedProfile.APIKey
+			}
 		} else {
 			withheld = storedProfile.APIKey != ""
 		}
 	}
-	provider := strings.TrimSpace(req.Provider)
 	// Ollama serves its model list keyless on the local server: no key gate.
 	if apiKey == "" && provider != "ollama" {
 		msg := "no API Key provided"
