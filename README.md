@@ -590,6 +590,16 @@ runtime supports it.
 `/chat/completions` (or `/responses` for `openai-responses`), so their base **does** end in `/v1`
 (for example `https://api.openai.com/v1`).
 
+**ChatGPT subscription OAuth**: ARTEX supports OpenAI's official [Sign in with ChatGPT](https://developers.openai.com/siwc/quickstart)
+flow for eligible ChatGPT plan access to the Responses API. Register an OAuth client with OpenAI,
+set `ARTEX_OPENAI_OAUTH_CLIENT_ID`, and set `ARTEX_OPENAI_OAUTH_REDIRECT_URL` to
+`https://<your-artex-host>/api/llm/oauth/openai/callback` (use HTTP only for localhost).
+Then create and save an **OpenAI (Responses API)** profile in System → LLM and choose **Connect ChatGPT**.
+OpenAI determines plan eligibility, available models, usage limits, and any restrictions; this does not
+provide access to ChatGPT conversations or bypass plan limits. ARTEX encrypts OAuth credentials in its
+database. Claude Pro/Max subscription OAuth is not available for general third-party apps; Anthropic's
+documented organization OAuth is for linked Claude API billing, not subscription usage.
+
 **OpenAI-compatible gateways**: any provider that serves an OpenAI-style
 `/v1/chat/completions` endpoint works through the **OpenAI** format — no dedicated format
 needed. Create a profile with format **OpenAI**, set **Base URL** to the gateway's `/v1`

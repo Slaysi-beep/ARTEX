@@ -80,6 +80,11 @@ type Server struct {
 	authHashKey    string
 	authVersionKey string
 
+	openAIOAuthMu      sync.Mutex
+	openAIOAuthPending map[string]openAIOAuthTransaction
+	openAIOAuthSources map[int64]*agent.OAuthTokenSource
+	openAIOAuthLocks   map[int64]*sync.Mutex
+
 	// Test-only seams for pgListModels SSRF checks. All remain zero/nil in
 	// production (strict public-only default; only exact host:port entries in
 	// ARTEX_LLM_PRIVATE_ENDPOINTS may resolve to private addresses).
@@ -210,7 +215,10 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		profChatAgents: map[int64]*agent.ChatAgent{},
 		provByProfile:  map[int64]*provEntry{},
 		taskAgents:     map[string]*taskAgentBundle{}, archiveWake: make(chan struct{}, 1),
-		loginLimit: newLoginLimiter(time.Now), pwdLimit: newLoginLimiter(time.Now)}
+		openAIOAuthPending: map[string]openAIOAuthTransaction{},
+		openAIOAuthSources: map[int64]*agent.OAuthTokenSource{},
+		openAIOAuthLocks:   map[int64]*sync.Mutex{},
+		loginLimit:         newLoginLimiter(time.Now), pwdLimit: newLoginLimiter(time.Now)}
 	s.llmHealth, s.llmHealthSync = newLLMHealthRegistry(ctx, m.pg)
 	for _, o := range opts {
 		o(s)
@@ -448,6 +456,9 @@ func (s *Server) loadLLMConfig() (agent.Config, bool) {
 		return agent.Config{}, false
 	}
 	cfg := agent.ConfigFrom(p.Format, p.Model, p.BaseURL, p.APIKey, p.Proxy)
+	if p.OAuthConnected {
+		cfg.OAuth = s.openAITokenSource(p.ID, p)
+	}
 	cfg.RatePerSecond, cfg.RatePerMinute = p.RatePerSecond, p.RatePerMinute
 	cfg.ContextWindowK = p.ContextWindowK
 	cfg.ThinkingType = p.ThinkingType
@@ -458,6 +469,10 @@ func (s *Server) loadLLMConfig() (agent.Config, bool) {
 	cfg.UserAgent = p.UserAgent
 	cfg.CustomHeaders = p.CustomHeaders
 	s.applyProfileRetry(&cfg, p)
+	if p.OAuthConnected {
+		cfg.Stream = true
+		cfg.Retry = agent.RetryConfig{ConnectAttempts: -1, EmptyAttempts: -1, StreamAttempts: -1}
+	}
 	// Ollama profiles run keyless (local server); the other formats need a key.
 	if cfg.APIKey == "" && cfg.NeedsAPIKey() {
 		return cfg, false
@@ -634,6 +649,9 @@ func (s *Server) loadProfileConfig(id int64) (agent.Config, bool) {
 		return agent.Config{}, false
 	}
 	cfg := agent.ConfigFrom(p.Format, p.Model, p.BaseURL, p.APIKey, p.Proxy)
+	if p.OAuthConnected {
+		cfg.OAuth = s.openAITokenSource(p.ID, p)
+	}
 	cfg.RatePerSecond, cfg.RatePerMinute = p.RatePerSecond, p.RatePerMinute
 	cfg.ContextWindowK = p.ContextWindowK
 	cfg.ThinkingType = p.ThinkingType
@@ -644,6 +662,10 @@ func (s *Server) loadProfileConfig(id int64) (agent.Config, bool) {
 	cfg.UserAgent = p.UserAgent
 	cfg.CustomHeaders = p.CustomHeaders
 	s.applyProfileRetry(&cfg, p)
+	if p.OAuthConnected {
+		cfg.Stream = true
+		cfg.Retry = agent.RetryConfig{ConnectAttempts: -1, EmptyAttempts: -1, StreamAttempts: -1}
+	}
 	if cfg.APIKey == "" && cfg.NeedsAPIKey() {
 		return cfg, false
 	}
@@ -777,6 +799,7 @@ func (s *Server) invalidateProfileAgents() {
 	s.provCacheGen++
 	s.provByProfile = map[int64]*provEntry{}
 	s.provCacheMu.Unlock()
+	s.clearOpenAITokenSources()
 	s.invalidateTaskAgents()
 }
 
@@ -1059,6 +1082,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/llm/profiles", s.pgSaveProfile)
 	mux.HandleFunc("DELETE /api/llm/profiles/{id}", s.pgDeleteProfile)
 	mux.HandleFunc("POST /api/llm/profiles/active", s.pgActivateProfile)
+	mux.HandleFunc("POST /api/llm/profiles/{id}/oauth/openai/start", s.startOpenAIOAuth)
+	mux.HandleFunc("DELETE /api/llm/profiles/{id}/oauth/openai", s.disconnectOpenAIOAuthProfile)
+	mux.HandleFunc("GET /api/llm/oauth/openai/callback", s.openAIOAuthCallback)
 	mux.HandleFunc("GET /api/llm/retry-policy", s.pgGetLLMRetryPolicy)
 	mux.HandleFunc("POST /api/llm/retry-policy", s.pgSaveLLMRetryPolicy)
 	mux.HandleFunc("GET /api/llm/pool", s.pgLLMPoolStatus)
@@ -1712,6 +1738,13 @@ func (s *Server) testLLM(w http.ResponseWriter, r *http.Request) {
 	cfg.CustomHeaders = req.CustomHeaders
 	if stored != nil && cfg.CustomHeaders == "" && sameLLMCredentialRoute(cfg, stored.Format, stored.BaseURL, stored.Proxy) {
 		cfg.CustomHeaders = stored.CustomHeaders
+	}
+	if stored != nil && stored.OAuthConnected && cfg.APIKey == "" &&
+		sameLLMCredentialRoute(cfg, stored.Format, stored.BaseURL, stored.Proxy) {
+		cfg.OAuth = s.openAITokenSource(stored.ID, stored)
+		cfg.APIKey = stored.APIKey
+		cfg.Stream = true
+		cfg.Retry = agent.RetryConfig{ConnectAttempts: -1, EmptyAttempts: -1, StreamAttempts: -1}
 	}
 	if _, err := agent.ParseBedrockGatewayHeaders(cfg.CustomHeaders); err != nil {
 		writeErr(w, 400, err.Error())

@@ -371,6 +371,7 @@ function ProfileSheet({
   const [retry, setRetry] = React.useState<LLMRetryOverride>(ZERO_OVERRIDE); // retry override for this profile; all 0 = follow the global
   const [testing, setTesting] = React.useState(false);
   const [saving, setSaving] = React.useState(false);
+  const [oauthBusy, setOauthBusy] = React.useState(false);
   const [models, setModels] = React.useState<string[]>([]);
   const [loadingModels, setLoadingModels] = React.useState(false);
   const [modelsOpen, setModelsOpen] = React.useState(false);
@@ -419,6 +420,10 @@ function ProfileSheet({
   }, [open, profile]);
 
   const profileId = profile ? Number(profile.id) : undefined;
+  const chatGPTOAuthActive =
+    format === "openai-responses" &&
+    !!profile?.oauth_connected &&
+    (baseUrl.trim() === "" || baseUrl.trim() === "https://api.openai.com/v1");
 
   // Case-insensitive substring filter, so a provider prefix ("deepseek/") or a
   // fragment ("flash") is enough to narrow a 400-entry list.
@@ -481,6 +486,36 @@ function ProfileSheet({
       toast.error(t("Test error: {error}", { error: (e as Error).message }));
     } finally {
       setTesting(false);
+    }
+  }
+
+  async function connectChatGPT() {
+    if (!profile) {
+      toast.error(t("Save this profile before connecting ChatGPT"));
+      return;
+    }
+    if (oauthBusy) return;
+    setOauthBusy(true);
+    try {
+      const { authorization_url } = await api.startChatGPTOAuth(Number(profile.id));
+      window.location.assign(authorization_url);
+    } catch (e) {
+      toast.error(t("Could not start ChatGPT connection: {error}", { error: (e as Error).message }));
+      setOauthBusy(false);
+    }
+  }
+
+  async function disconnectChatGPT() {
+    if (!profile || oauthBusy) return;
+    setOauthBusy(true);
+    try {
+      await api.disconnectChatGPTOAuth(Number(profile.id));
+      toast.success(t("ChatGPT account disconnected from this profile"));
+      onSaved(profile.id);
+    } catch (e) {
+      toast.error(t("Could not disconnect ChatGPT: {error}", { error: (e as Error).message }));
+    } finally {
+      setOauthBusy(false);
     }
   }
 
@@ -768,25 +803,74 @@ function ProfileSheet({
             </p>
           </div>
 
-          <div className="grid gap-2">
-            <Label htmlFor="p-api-key">
-              {keyLabel}
-            </Label>
-            <Input
-              id="p-api-key"
-              type="password"
-              placeholder={keyPlaceholder}
-              value={apiKey}
-              onChange={(e) => setApiKey(e.target.value)}
-              // A masked field with no autocomplete hint looks like this site's
-              // login password: password managers fill it and Save persists the
-              // wrong secret over the stored key. new-password keeps them out.
-              autoComplete="new-password"
-              spellCheck={false}
-              data-1p-ignore="true"
-              data-lpignore="true"
-            />
-          </div>
+          {format === "openai-responses" && (
+            <div className="grid gap-2 rounded-lg border p-3">
+              <div className="font-medium text-sm">{t("ChatGPT subscription (OAuth)")}</div>
+              <p className="text-muted-foreground text-xs leading-relaxed">
+                {t(
+                  "Connect using OpenAI's official Sign in with ChatGPT flow to authorize eligible Responses API usage on supported ChatGPT plans. Plan access, model availability, and usage limits are controlled by OpenAI. This requires an OAuth client ID and callback URL configured by the ARTEX operator.",
+                )}
+              </p>
+              {profile?.oauth_connected ? (
+                <div className="flex items-center justify-between gap-3">
+                  <span className="text-emerald-600 text-xs dark:text-emerald-400">
+                    {t("ChatGPT account connected")}
+                  </span>
+                  <div className="flex gap-2">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={oauthBusy}
+                      onClick={() => void connectChatGPT()}
+                    >
+                      {oauthBusy ? <Loader2Icon className="animate-spin" /> : t("Reconnect ChatGPT")}
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={oauthBusy}
+                      onClick={() => void disconnectChatGPT()}
+                    >
+                      {oauthBusy ? <Loader2Icon className="animate-spin" /> : t("Disconnect")}
+                    </Button>
+                  </div>
+                </div>
+              ) : (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="w-fit"
+                  disabled={!profile || oauthBusy}
+                  onClick={() => void connectChatGPT()}
+                >
+                  {oauthBusy ? <Loader2Icon className="animate-spin" /> : t("Connect ChatGPT")}
+                </Button>
+              )}
+            </div>
+          )}
+
+          {!chatGPTOAuthActive && (
+            <div className="grid gap-2">
+              <Label htmlFor="p-api-key">{keyLabel}</Label>
+              <Input
+                id="p-api-key"
+                type="password"
+                placeholder={keyPlaceholder}
+                value={apiKey}
+                onChange={(e) => setApiKey(e.target.value)}
+                // A masked field with no autocomplete hint looks like this site's
+                // login password: password managers fill it and Save persists the
+                // wrong secret over the stored key. new-password keeps them out.
+                autoComplete="new-password"
+                spellCheck={false}
+                data-1p-ignore="true"
+                data-lpignore="true"
+              />
+            </div>
+          )}
 
           <div className="grid gap-4 sm:grid-cols-3">
             <div className="grid gap-2">
@@ -882,8 +966,18 @@ function ProfileSheet({
                   )}
                 </p>
               </div>
-              <Switch checked={streaming} onCheckedChange={setStreaming} aria-label={t("Streaming output")} />
+              <Switch
+                checked={streaming}
+                onCheckedChange={setStreaming}
+                disabled={chatGPTOAuthActive}
+                aria-label={t("Streaming output")}
+              />
             </div>
+            {chatGPTOAuthActive && (
+              <p className="text-muted-foreground text-xs">
+                {t("ChatGPT OAuth requires streaming with response storage disabled.")}
+              </p>
+            )}
           </div>
 
           <div className="grid gap-3 rounded-lg border p-3">

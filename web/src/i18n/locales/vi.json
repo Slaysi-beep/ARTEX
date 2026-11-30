@@ -2787,5 +2787,16 @@
   "Approval requests of a chat's selected task are sent there with Allow and Block buttons. Each button works once, only in that chat, and expires after 30 minutes.": "Yêu cầu phê duyệt của tác vụ đã chọn trong trò chuyện được gửi tới đó với các nút Cho phép và Chặn. Mỗi nút chỉ dùng một lần, chỉ trong trò chuyện đó, và hết hạn sau 30 phút.",
   "Send text excerpts": "Gửi trích đoạn văn bản",
   "Off: answers of the main agent are announced with a link, and unnamed tasks are listed as (unnamed). On: the bot also sends filtered excerpts of what agents and operators wrote. The filter masks common credential shapes but cannot catch every one.": "Tắt: câu trả lời của main agent được thông báo bằng một liên kết, và các tác vụ không có tên được liệt kê là (unnamed). Bật: bot cũng gửi các trích đoạn đã lọc về những gì agent và người vận hành đã viết. Bộ lọc che các dạng thông tin xác thực phổ biến nhưng không thể phát hiện mọi dạng.",
-  "One per line. Needed only for groups: these users can give the bot commands in every allowed group. Every member of an allowed group still sees what the bot sends there. A member who is refused gets their user ID in the refusal.": "Mỗi dòng một mục. Chỉ cần cho nhóm: những người dùng này có thể ra lệnh cho bot trong mọi nhóm được phép. Mọi thành viên của nhóm được phép vẫn thấy những gì bot gửi ở đó. Thành viên bị từ chối nhận ID người dùng của mình trong tin từ chối."
+  "One per line. Needed only for groups: these users can give the bot commands in every allowed group. Every member of an allowed group still sees what the bot sends there. A member who is refused gets their user ID in the refusal.": "Mỗi dòng một mục. Chỉ cần cho nhóm: những người dùng này có thể ra lệnh cho bot trong mọi nhóm được phép. Mọi thành viên của nhóm được phép vẫn thấy những gì bot gửi ở đó. Thành viên bị từ chối nhận ID người dùng của mình trong tin từ chối.",
+  "Save this profile before connecting ChatGPT": "Lưu hồ sơ này trước khi kết nối ChatGPT",
+  "Could not start ChatGPT connection: {error}": "Không thể bắt đầu kết nối ChatGPT: {error}",
+  "ChatGPT account disconnected from this profile": "Đã ngắt kết nối tài khoản ChatGPT khỏi hồ sơ này",
+  "Could not disconnect ChatGPT: {error}": "Không thể ngắt kết nối ChatGPT: {error}",
+  "ChatGPT subscription (OAuth)": "Gói đăng ký ChatGPT (OAuth)",
+  "Connect using OpenAI's official Sign in with ChatGPT flow to authorize eligible Responses API usage on supported ChatGPT plans. Plan access, model availability, and usage limits are controlled by OpenAI. This requires an OAuth client ID and callback URL configured by the ARTEX operator.": "Kết nối bằng luồng Đăng nhập bằng ChatGPT chính thức của OpenAI để cấp quyền sử dụng Responses API đủ điều kiện trong các gói ChatGPT được hỗ trợ. OpenAI quyết định quyền truy cập gói, mô hình khả dụng và giới hạn sử dụng. Quản trị viên ARTEX cần cấu hình OAuth client ID và callback URL.",
+  "ChatGPT account connected": "Đã kết nối tài khoản ChatGPT",
+  "ChatGPT OAuth requires streaming with response storage disabled.": "OAuth ChatGPT yêu cầu truyền phát và tắt lưu trữ phản hồi.",
+  "Disconnect": "Ngắt kết nối",
+  "Connect ChatGPT": "Kết nối ChatGPT",
+  "Reconnect ChatGPT": "Kết nối lại ChatGPT"
 }

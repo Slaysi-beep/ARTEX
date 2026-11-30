@@ -2787,5 +2787,16 @@
   "The shared browser starts when an agent first uses a browser tool. Start it now to sign in to the target before a task runs.": "共享浏览器会在智能体首次使用浏览器工具时启动。现在启动它，可在任务运行前先登录目标。",
   "Start browser": "启动浏览器",
   "Click and type in the view. Agent browser tools are paused until you press Hand back.": "在视图中点击和输入。在您点击“交还”之前，智能体的浏览器工具会暂停。",
-  "Clicking or typing in the view takes control from the agent.": "在视图中点击或输入会从智能体手中接管控制。"
+  "Clicking or typing in the view takes control from the agent.": "在视图中点击或输入会从智能体手中接管控制。",
+  "Save this profile before connecting ChatGPT": "连接 ChatGPT 前请先保存此配置",
+  "Could not start ChatGPT connection: {error}": "无法开始连接 ChatGPT：{error}",
+  "ChatGPT account disconnected from this profile": "已断开此配置中的 ChatGPT 账号",
+  "Could not disconnect ChatGPT: {error}": "无法断开 ChatGPT：{error}",
+  "ChatGPT subscription (OAuth)": "ChatGPT 订阅（OAuth）",
+  "Connect using OpenAI's official Sign in with ChatGPT flow to authorize eligible Responses API usage on supported ChatGPT plans. Plan access, model availability, and usage limits are controlled by OpenAI. This requires an OAuth client ID and callback URL configured by the ARTEX operator.": "通过 OpenAI 官方“使用 ChatGPT 登录”流程进行连接，以授权受支持的 ChatGPT 套餐使用符合条件的 Responses API。套餐权限、可用模型和使用限制由 OpenAI 控制。ARTEX 管理员需要配置 OAuth 客户端 ID 和回调 URL。",
+  "ChatGPT account connected": "已连接 ChatGPT 账号",
+  "ChatGPT OAuth requires streaming with response storage disabled.": "ChatGPT OAuth 要求启用流式传输并禁用响应存储。",
+  "Disconnect": "断开连接",
+  "Connect ChatGPT": "连接 ChatGPT",
+  "Reconnect ChatGPT": "重新连接 ChatGPT"
 }

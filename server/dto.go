@@ -622,6 +622,7 @@ type LLMProfileDTO struct {
 	ProxySet        bool    `json:"proxy_set"`
 	Model           string  `json:"model"`
 	APIKeyHint      string  `json:"api_key_hint,omitempty"`
+	OAuthConnected  bool    `json:"oauth_connected"`
 	RatePerSecond   float64 `json:"rate_per_second"`
 	RatePerMinute   float64 `json:"rate_per_minute"`
 	ContextWindowK  int     `json:"context_window_k"`
@@ -667,6 +668,7 @@ func llmProfileDTO(p *db.LLMProfile) LLMProfileDTO {
 		ProxySet:         p.Proxy != "",
 		Model:            p.Model,
 		APIKeyHint:       p.APIKeyHint,
+		OAuthConnected:   p.OAuthConnected,
 		RatePerSecond:    p.RatePerSecond,
 		RatePerMinute:    p.RatePerMinute,
 		ContextWindowK:   p.ContextWindowK,

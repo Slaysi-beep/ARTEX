@@ -1239,6 +1239,10 @@ export const api = {
     clear_custom_headers?: boolean;
     retry?: LLMRetryOverride; // this profile's retry override; all zeros = follow the global retry policy
   }) => post<{ id: number }>("/llm/profiles", p),
+  startChatGPTOAuth: (id: number) =>
+    post<{ authorization_url: string }>(`/llm/profiles/${id}/oauth/openai/start`, {}),
+  disconnectChatGPTOAuth: (id: number) =>
+    http<{ disconnected: boolean }>(`/llm/profiles/${id}/oauth/openai`, { method: "DELETE" }),
   deleteLLMProfile: (id: string) => del<{ deleted: number }>(`/llm/profiles/${id}`),
   activateLLMProfile: (id: string) => post<{ ok: boolean }>("/llm/profiles/active", { id: Number(id) }),
   // The pool chain's actual order + each profile's breaker state.

@@ -1170,6 +1170,7 @@ export interface LLMProfile {
   proxy?: string;
   model: string;
   api_key_hint?: string;
+  oauth_connected?: boolean;
   rate_per_second: number;
   rate_per_minute: number;
   context_window_k?: number;

@@ -2787,5 +2787,16 @@
   "The shared browser starts when an agent first uses a browser tool. Start it now to sign in to the target before a task runs.": "Paylaşılan tarayıcı, bir ajan ilk kez bir tarayıcı aracı kullandığında başlar. Bir görev çalışmadan önce hedefte oturum açmak için şimdi başlatın.",
   "Start browser": "Tarayıcıyı başlat",
   "Click and type in the view. Agent browser tools are paused until you press Hand back.": "Görünümde tıklayın ve yazın. Geri ver'e basana kadar ajanın tarayıcı araçları duraklatılır.",
-  "Clicking or typing in the view takes control from the agent.": "Görünümde tıklamak veya yazmak kontrolü ajandan alır."
+  "Clicking or typing in the view takes control from the agent.": "Görünümde tıklamak veya yazmak kontrolü ajandan alır.",
+  "Save this profile before connecting ChatGPT": "ChatGPT'ye bağlanmadan önce bu profili kaydedin",
+  "Could not start ChatGPT connection: {error}": "ChatGPT bağlantısı başlatılamadı: {error}",
+  "ChatGPT account disconnected from this profile": "ChatGPT hesabının bu profille bağlantısı kesildi",
+  "Could not disconnect ChatGPT: {error}": "ChatGPT bağlantısı kesilemedi: {error}",
+  "ChatGPT subscription (OAuth)": "ChatGPT aboneliği (OAuth)",
+  "Connect using OpenAI's official Sign in with ChatGPT flow to authorize eligible Responses API usage on supported ChatGPT plans. Plan access, model availability, and usage limits are controlled by OpenAI. This requires an OAuth client ID and callback URL configured by the ARTEX operator.": "Desteklenen ChatGPT planlarında uygun Responses API kullanımına izin vermek için OpenAI'nin resmi ChatGPT ile Oturum Aç akışını kullanarak bağlanın. Plan erişimi, model kullanılabilirliği ve kullanım sınırları OpenAI tarafından belirlenir. ARTEX operatörünün OAuth istemci kimliğini ve geri çağırma URL'sini yapılandırması gerekir.",
+  "ChatGPT account connected": "ChatGPT hesabı bağlı",
+  "ChatGPT OAuth requires streaming with response storage disabled.": "ChatGPT OAuth, yanıt depolaması kapalıyken akış kullanımını gerektirir.",
+  "Disconnect": "Bağlantıyı kes",
+  "Connect ChatGPT": "ChatGPT'ye bağlan",
+  "Reconnect ChatGPT": "ChatGPT'ye yeniden bağlan"
 }
